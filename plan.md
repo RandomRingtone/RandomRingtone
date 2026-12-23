@@ -25,7 +25,7 @@
 | minSdk | 30 (초기 기준, 구현 전 빌드 환경 검증) |
 | UI | XML 레이아웃 + RecyclerView |
 | 비동기 작업 | Kotlin Coroutines |
-| 음악 목록 및 기록 | Room |
+| 음악 목록 및 기록 | SQLiteOpenHelper 기반 카탈로그 |
 | 환경 설정 | SharedPreferences (현재 이벤트/기록 상태; DataStore 전환은 후속 검토) |
 | 파일 선택 | Storage Access Framework (SAF) |
 | 시스템 벨소리 설정 | RingtoneManager 및 Settings.System |
@@ -179,7 +179,7 @@ SAF의 영구 URI 권한도 원본 문서가 이동되거나 삭제되면 접근
 
 | 상황 | 처리 |
 | --- | --- |
-| 앱 종료 / 재시작 | Room DB에서 목록 복원 |
+| 앱 종료 / 재시작 | SQLite DB에서 목록 복원 |
 | 스마트폰 재부팅 | 저장 목록과 URI grant 상태를 다시 검사 |
 | 폴더 권한 없음 | 기존 목록 유지, 권한 복구 상태 표시 |
 | 폴더를 읽을 수 없음 | 기존 목록 유지, 오류 기록 |
@@ -220,7 +220,7 @@ SQLiteOpenHelper를 통해 음악 목록과 소스 정보를 저장한다. 스�
 - 백업 파일에는 원본 음원 자체를 기본 포함하지 않는다.
 - 복원한 URI는 접근 권한이 실제로 있는지 재검증한다.
 - 복원 직후에는 권한을 획득했다고 표시하지 않고 재연결이 필요한 폴더를 구분한다.
-- DB 스키마 변경 시 Room Migration을 제공한다.
+- DB 스키마 변경 시 SQLiteOpenHelper의 버전별 additive migration을 제공한다.
 
 ## 8. 랜덤 선택 규칙
 
@@ -303,7 +303,7 @@ SQLiteOpenHelper를 통해 음악 목록과 소스 정보를 저장한다. 스�
 - Gradle/Kotlin 프로젝트 초기화
 - Android 17 SDK 및 빌드 도구 버전 고정
 - 패키지/앱 이름/아이콘 구성
-- Room, DataStore 및 기본 테스트 구성
+- SQLiteOpenHelper 카탈로그, SharedPreferences 및 기본 테스트 구성
 - README와 CHANGELOG 작성
 
 ### 2단계: 음악 등록 및 권한 복구
