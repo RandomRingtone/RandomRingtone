@@ -165,11 +165,13 @@ class MainActivity : AppCompatActivity() {
                 sourceType = AudioCatalog.SOURCE_FILE,
                 status = if (granted) AudioCatalog.STATUS_AVAILABLE else AudioCatalog.STATUS_NEEDS_PERMISSION
             )
-            if (granted) {
-                imported.add(sourceId to uri)
-            } else {
-                catalog.addUnresolvedTrack(sourceId, uri, name)
-            }
+            catalog.addPlaceholderTrack(
+                sourceId = sourceId,
+                uri = uri,
+                name = name,
+                status = if (granted) AudioCatalog.STATUS_SCANNING else AudioCatalog.STATUS_NEEDS_PERMISSION
+            )
+            if (granted) imported.add(sourceId to uri)
         }
 
         ioExecutor.execute {

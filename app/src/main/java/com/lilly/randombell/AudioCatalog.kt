@@ -117,18 +117,23 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
     }
 
     fun validatePersistedGrants(persistedUris: Set<Uri>) {
-        readableDatabase.rawQuery("SELECT id, uri FROM sources", null).use { cursor ->
+        val changes = mutableListOf<Pair<Long, String>>()
+        readableDatabase.rawQuery("SELECT id, uri, status FROM sources", null).use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(0)
                 val uri = Uri.parse(cursor.getString(1))
-                val currentStatus = cursor.getString(1)
-                if (!persistedUris.contains(uri)) {
-                    setSourceStatus(id, STATUS_NEEDS_PERMISSION)
-                } else if (currentStatus == STATUS_NEEDS_PERMISSION) {
-                    setSourceStatus(id, STATUS_RECHECK)
+                val currentStatus = cursor.getString(2)
+                val newStatus = when {
+                    !persistedUris.contains(uri) -> STATUS_NEEDS_PERMISSION
+                    currentStatus == STATUS_NEEDS_PERMISSION -> STATUS_RECHECK
+                    else -> null
+                }
+                if (newStatus != null && newStatus != currentStatus) {
+                    changes.add(id to newStatus)
                 }
             }
         }
+        changes.forEach { (id, status) -> setSourceStatus(id, status) }
     }
 
     fun resolveDisplayName(resolver: ContentResolver, uri: Uri): String? {
@@ -153,12 +158,17 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
         }
 
         // This scan only adds/updates discovered tracks. It never deletes or clears old rows.
-        var found = 0
+        var scanComplete = true
         fun visit(directory: DocumentFile, depth: Int) {
-            if (depth > MAX_SCAN_DEPTH || !directory.isDirectory || !directory.canRead()) return
+            if (depth > MAX_SCAN_DEPTH) return
+            if (!directory.isDirectory || !directory.canRead()) {
+                scanComplete = false
+                return
+            }
             val children = try {
                 directory.listFiles()
             } catch (_: Exception) {
+                scanComplete = false
                 return
             }
             for (child in children) {
@@ -176,17 +186,17 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
                                 mimeType = child.type,
                                 status = STATUS_AVAILABLE
                             )
-                            found++
                         }
                     }
                 } catch (_: Exception) {
                     // One inaccessible child must not affect existing rows.
+                    scanComplete = false
                 }
             }
         }
 
         visit(root, 0)
-        setSourceStatus(sourceId, STATUS_AVAILABLE)
+        setSourceStatus(sourceId, if (scanComplete) STATUS_AVAILABLE else STATUS_RECHECK)
     }
 
     fun importSingleFile(context: Context, sourceId: Long, uri: Uri) {
@@ -286,14 +296,14 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
         return result
     }
 
-    fun addUnresolvedTrack(sourceId: Long, uri: Uri, name: String) {
+    fun addPlaceholderTrack(sourceId: Long, uri: Uri, name: String, status: String) {
         upsertTrack(
             sourceId = sourceId,
             uri = uri.toString(),
             name = name,
             durationMs = 0L,
             mimeType = null,
-            status = STATUS_NEEDS_PERMISSION
+            status = status
         )
     }
 
