@@ -12,8 +12,8 @@
 
 - Android 17 (API 37) 대상
 - Kotlin (AGP 내장 Kotlin 지원)
-- Android Gradle Plugin 9.6.0
-- Gradle Wrapper 9.9.3
+- Android Gradle Plugin 9.5.3
+- Gradle Wrapper 9.6.0
 - JDK 17
 - XML 레이아웃 및 RecyclerView
 
