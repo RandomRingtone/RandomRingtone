@@ -20,4 +20,9 @@
     <string name="feature_pending">해당 메뉴는 다음 개발 단계에서 연결됩니다.</string>
     <string name="feature_import_pending">폴더 및 파일 등록 기능은 권한·데이터 모듈 구현 단계에서 연결됩니다.</string>
     <string name="feature_player_pending">미리듣기 기능은 플레이어 구현 단계에서 연결됩니다.</string>
+    <string name="unknown_folder">이름 없는 폴더</string>
+    <string name="unknown_audio">이름 없는 음악</string>
+    <string name="folder_permission_failed">폴더 접근 권한을 저장하지 못했습니다. 다시 선택해 주세요.</string>
+    <string name="folder_scan_complete">폴더 검색이 완료되었습니다.</string>
+    <string name="random_candidate">랜덤 후보로 사용</string>
 </resources>

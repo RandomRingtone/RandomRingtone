@@ -121,8 +121,11 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(0)
                 val uri = Uri.parse(cursor.getString(1))
+                val currentStatus = cursor.getString(1)
                 if (!persistedUris.contains(uri)) {
                     setSourceStatus(id, STATUS_NEEDS_PERMISSION)
+                } else if (currentStatus == STATUS_NEEDS_PERMISSION) {
+                    setSourceStatus(id, STATUS_RECHECK)
                 }
             }
         }
@@ -273,7 +276,7 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
                 val displayName = sources.getString(1)
                 val sourceType = sources.getString(2)
                 val sourceStatus = sources.getString(3)
-                val tracks = loadTracks(sourceId)
+                val tracks = loadTracks(sourceId, sourceStatus)
                 if (sourceType == SOURCE_FOLDER) {
                     result.add(AudioRow.Folder(sourceId, displayName, sourceStatus, tracks.size))
                 }
@@ -283,7 +286,18 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
         return result
     }
 
-    private fun loadTracks(sourceId: Long): List<AudioRow.Track> {
+    fun addUnresolvedTrack(sourceId: Long, uri: Uri, name: String) {
+        upsertTrack(
+            sourceId = sourceId,
+            uri = uri.toString(),
+            name = name,
+            durationMs = 0L,
+            mimeType = null,
+            status = STATUS_NEEDS_PERMISSION
+        )
+    }
+
+    private fun loadTracks(sourceId: Long, sourceStatus: String): List<AudioRow.Track> {
         val result = mutableListOf<AudioRow.Track>()
         readableDatabase.rawQuery(
             """
@@ -300,7 +314,13 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
                         name = cursor.getString(2),
                         durationMs = cursor.getLong(3),
                         selected = cursor.getInt(4) == 1,
-                        status = cursor.getString(5)
+                        status = if (sourceStatus == STATUS_NEEDS_PERMISSION) {
+                            STATUS_NEEDS_PERMISSION
+                        } else if (sourceStatus == STATUS_RECHECK) {
+                            STATUS_RECHECK
+                        } else {
+                            cursor.getString(5)
+                        }
                     )
                 )
             }
@@ -334,6 +354,7 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
         const val STATUS_NEEDS_PERMISSION = "NEEDS_PERMISSION"
         const val STATUS_MISSING = "MISSING"
         const val STATUS_EMPTY = "EMPTY"
+        const val STATUS_RECHECK = "RECHECK"
 
         private const val DATABASE_NAME = "random_ringtone_catalog.db"
         private const val DATABASE_VERSION = 1
