@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -11,11 +12,12 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.widget.PopupMenu
+import android.widget.SeekBar
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.tabs.TabLayout
@@ -32,6 +34,27 @@ class MainActivity : AppCompatActivity() {
     private var activeTab = AudioTab.RINGTONE
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var previewPlayer: MediaPlayer? = null
+    private var previewPrepared = false
+    private var previewQueue: List<Long> = emptyList()
+    private var previewIndex = -1
+    private var isSeeking = false
+
+    private val progressUpdate = object : Runnable {
+        override fun run() {
+            val player = previewPlayer ?: return
+            if (previewPrepared && !isSeeking) {
+                try {
+                    findViewById<SeekBar>(R.id.playbackSeekBar).progress = player.currentPosition
+                } catch (_: IllegalStateException) {
+                    releasePreview()
+                    return
+                }
+            }
+            mainHandler.postDelayed(this, PROGRESS_INTERVAL_MS)
+        }
+    }
 
     private val folderPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -64,15 +87,18 @@ class MainActivity : AppCompatActivity() {
         searchInput = findViewById(R.id.searchInput)
 
         val recyclerView = findViewById<RecyclerView>(R.id.musicList)
-        musicAdapter = MusicListAdapter { trackId, selected ->
-            catalog.setTrackSelected(trackId, selected)
-            if (selected) {
-                ioExecutor.execute {
-                    RandomToneManager.prepareTrack(this, catalog, trackId)
-                    mainHandler.post { refreshList() }
+        musicAdapter = MusicListAdapter(
+            onSelectionChanged = { trackId, selected ->
+                catalog.setTrackSelected(trackId, selected)
+                if (selected) {
+                    ioExecutor.execute {
+                        RandomToneManager.prepareTrack(this, catalog, trackId)
+                        mainHandler.post { refreshList() }
+                    }
                 }
-            }
-        }
+            },
+            onTrackClicked = ::playPreview
+        )
         recyclerView.layoutManager = LinearLayoutManager(this)
         recyclerView.adapter = musicAdapter
 
@@ -81,6 +107,7 @@ class MainActivity : AppCompatActivity() {
         tabs.addTab(tabs.newTab().setText(R.string.tab_notification))
         tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab) {
+                stopPreview()
                 activeTab = if (tab.position == 0) AudioTab.RINGTONE else AudioTab.NOTIFICATION
                 searchInput.text?.clear()
                 refreshList()
@@ -101,15 +128,10 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: android.text.Editable?) = Unit
         })
 
-        findViewById<View>(R.id.previousButton).setOnClickListener {
-            showNotReadyMessage(R.string.feature_player_pending)
-        }
-        findViewById<View>(R.id.playButton).setOnClickListener {
-            showNotReadyMessage(R.string.feature_player_pending)
-        }
-        findViewById<View>(R.id.nextButton).setOnClickListener {
-            showNotReadyMessage(R.string.feature_player_pending)
-        }
+        findViewById<View>(R.id.previousButton).setOnClickListener { playPrevious() }
+        findViewById<View>(R.id.playButton).setOnClickListener { togglePreview() }
+        findViewById<View>(R.id.nextButton).setOnClickListener { playNext() }
+        configureSeekBar()
 
         refreshList()
         ioExecutor.execute {
@@ -117,6 +139,149 @@ class MainActivity : AppCompatActivity() {
             RandomToneManager.prepareSelected(this, catalog, AudioTab.NOTIFICATION)
             mainHandler.post { refreshList() }
         }
+    }
+
+    private fun configureSeekBar() {
+        findViewById<SeekBar>(R.id.playbackSeekBar).setOnSeekBarChangeListener(
+            object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) = Unit
+
+                override fun onStartTrackingTouch(seekBar: SeekBar) {
+                    isSeeking = true
+                }
+
+                override fun onStopTrackingTouch(seekBar: SeekBar) {
+                    val player = previewPlayer
+                    if (player != null && previewPrepared) {
+                        try {
+                            player.seekTo(seekBar.progress)
+                        } catch (_: IllegalStateException) {
+                            // The player may have been released while dragging.
+                        }
+                    }
+                    isSeeking = false
+                }
+            }
+        )
+    }
+
+    private fun playPreview(trackId: Long) {
+        val track = catalog.getTrackById(trackId) ?: return
+        previewQueue = catalog.getTracks(activeTab).map { it.id }
+        previewIndex = previewQueue.indexOf(trackId)
+        releasePreview()
+
+        findViewById<android.widget.TextView>(R.id.currentTrackName).text = track.displayName
+        val seekBar = findViewById<SeekBar>(R.id.playbackSeekBar)
+        seekBar.progress = 0
+        seekBar.max = 1
+        findViewById<com.google.android.material.button.MaterialButton>(R.id.playButton)
+            .setText(R.string.loading)
+
+        try {
+            previewPlayer = MediaPlayer().apply {
+                setOnPreparedListener { player ->
+                    previewPrepared = true
+                    seekBar.max = player.duration.coerceAtLeast(1)
+                    player.start()
+                    findViewById<com.google.android.material.button.MaterialButton>(R.id.playButton)
+                        .setText(R.string.pause)
+                    mainHandler.removeCallbacks(progressUpdate)
+                    mainHandler.post(progressUpdate)
+                }
+                setOnCompletionListener {
+                    playNext()
+                }
+                setOnErrorListener { _, _, _ ->
+                    Toast.makeText(this@MainActivity, R.string.preview_failed, Toast.LENGTH_SHORT).show()
+                    stopPreview()
+                    true
+                }
+                setDataSource(this@MainActivity, Uri.parse(track.sourceUri))
+                prepareAsync()
+            }
+        } catch (_: Exception) {
+            stopPreview()
+            Toast.makeText(this, R.string.preview_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun togglePreview() {
+        val player = previewPlayer
+        if (player == null) {
+            val firstId = catalog.getTracks(activeTab).firstOrNull()?.id
+            if (firstId != null) playPreview(firstId)
+            return
+        }
+        if (!previewPrepared) return
+        try {
+            if (player.isPlaying) {
+                player.pause()
+                findViewById<com.google.android.material.button.MaterialButton>(R.id.playButton)
+                    .setText(R.string.play)
+            } else {
+                player.start()
+                findViewById<com.google.android.material.button.MaterialButton>(R.id.playButton)
+                    .setText(R.string.pause)
+            }
+        } catch (_: IllegalStateException) {
+            stopPreview()
+        }
+    }
+
+    private fun playPrevious() {
+        if (previewQueue.isEmpty()) {
+            togglePreview()
+            return
+        }
+        val nextIndex = (previewIndex - 1).coerceAtLeast(0)
+        playPreview(previewQueue[nextIndex])
+    }
+
+    private fun playNext() {
+        if (previewQueue.isEmpty()) {
+            stopPreview()
+            return
+        }
+        val nextIndex = previewIndex + 1
+        if (nextIndex >= previewQueue.size) {
+            stopPreview()
+        } else {
+            playPreview(previewQueue[nextIndex])
+        }
+    }
+
+    private fun stopPreview() {
+        releasePreview()
+        findViewById<SeekBar>(R.id.playbackSeekBar).apply {
+            progress = 0
+            max = 1
+        }
+        findViewById<com.google.android.material.button.MaterialButton>(R.id.playButton)
+            .setText(R.string.play)
+    }
+
+    private fun releasePreview() {
+        mainHandler.removeCallbacks(progressUpdate)
+        previewPrepared = false
+        previewPlayer?.let { player ->
+            try {
+                if (player.isPlaying) player.stop()
+            } catch (_: IllegalStateException) {
+                // Player already stopped or not prepared.
+            }
+            try {
+                player.release()
+            } catch (_: Exception) {
+                // Ignore already released players.
+            }
+        }
+        previewPlayer = null
+    }
+
+    override fun onStop() {
+        stopPreview()
+        super.onStop()
     }
 
     override fun onResume() {
@@ -313,5 +478,6 @@ class MainActivity : AppCompatActivity() {
         const val MENU_PERMISSIONS = 1003
         const val MENU_HISTORY = 1004
         const val MENU_SETTINGS = 1005
+        const val PROGRESS_INTERVAL_MS = 300L
     }
 }

@@ -33,4 +33,7 @@
     <string name="permission_settings_required">기본 벨소리/알림 변경 — 설정 필요</string>
     <string name="permission_notification_granted">앱 알림 감지 — 허용됨</string>
     <string name="permission_notification_required">앱 알림 감지 — 설정 필요</string>
+    <string name="loading">준비 중</string>
+    <string name="pause">일시정지</string>
+    <string name="preview_failed">음악을 재생할 수 없습니다. 파일 접근 권한을 확인하세요.</string>
 </resources>

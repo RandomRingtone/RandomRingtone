@@ -10,7 +10,8 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
 class MusicListAdapter(
-    private val onSelectionChanged: (Long, Boolean) -> Unit
+    private val onSelectionChanged: (Long, Boolean) -> Unit,
+    private val onTrackClicked: (Long) -> Unit
 ) : RecyclerView.Adapter<MusicListAdapter.RowHolder>() {
 
     private var rows: List<AudioRow> = emptyList()
@@ -128,7 +129,7 @@ class MusicListAdapter(
                     onSelectionChanged(row.id, checked)
                 }
                 holder.itemView.setOnClickListener {
-                    holder.checkbox.isChecked = !holder.checkbox.isChecked
+                    onTrackClicked(row.id)
                 }
             }
         }

@@ -320,6 +320,33 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    fun getTracks(tab: AudioTab): List<SelectedAudioTrack> {
+        val result = mutableListOf<SelectedAudioTrack>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, uri, display_name, system_uri, status
+            FROM tracks
+            WHERE tab_key=?
+            ORDER BY display_name COLLATE NOCASE, id
+            """.trimIndent(),
+            arrayOf(tab.databaseKey)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(
+                    SelectedAudioTrack(
+                        id = cursor.getLong(0),
+                        tab = tab,
+                        sourceUri = cursor.getString(1),
+                        displayName = cursor.getString(2),
+                        systemUri = cursor.getString(3),
+                        status = cursor.getString(4)
+                    )
+                )
+            }
+        }
+        return result
+    }
+
     fun getSelectedTracks(tab: AudioTab): List<SelectedAudioTrack> {
         val result = mutableListOf<SelectedAudioTrack>()
         readableDatabase.rawQuery(

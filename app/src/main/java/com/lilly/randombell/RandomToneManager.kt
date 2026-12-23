@@ -50,23 +50,24 @@ object RandomToneManager {
             return false
         }
 
-        val catalog = AudioCatalog(context)
-        val candidates = try {
-            val store = AudioMediaStore(context)
-            catalog.getSelectedTracks(tab).mapNotNull { track ->
-                val uri = track.systemUri?.let(Uri::parse) ?: return@mapNotNull null
-                if (!store.isReadable(uri)) return@mapNotNull null
-                track to uri
+        val candidates: List<Pair<SelectedAudioTrack, Uri>> = try {
+            val catalog = AudioCatalog(context)
+            try {
+                val store = AudioMediaStore(context)
+                catalog.getSelectedTracks(tab).mapNotNull { track ->
+                    val uri = track.systemUri?.let(Uri::parse) ?: return@mapNotNull null
+                    if (!store.isReadable(uri)) return@mapNotNull null
+                    track to uri
+                }
+            } finally {
+                catalog.close()
             }
         } catch (e: Exception) {
             Log.e(LOG_TAG, "랜덤 후보 조회 실패", e)
             return false
-        } finally {
-            // The candidate data is copied to memory before this database is closed.
         }
 
         if (candidates.isEmpty()) {
-            catalog.close()
             Log.w(LOG_TAG, "사용 가능한 랜덤 후보가 없습니다: $tab")
             return false
         }
@@ -93,8 +94,6 @@ object RandomToneManager {
         } catch (e: Exception) {
             Log.e(LOG_TAG, "기본 소리 변경 실패", e)
             false
-        } finally {
-            catalog.close()
         }
     }
 }
