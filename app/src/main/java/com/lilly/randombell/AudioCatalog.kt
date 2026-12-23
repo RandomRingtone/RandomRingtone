@@ -15,6 +15,16 @@ enum class AudioTab(val databaseKey: String) {
     NOTIFICATION("NOTIFICATION")
 }
 
+
+data class SelectedAudioTrack(
+    val id: Long,
+    val tab: AudioTab,
+    val sourceUri: String,
+    val displayName: String,
+    val systemUri: String?,
+    val status: String
+)
+
 sealed class AudioRow {
     data class Folder(
         val sourceId: Long,
@@ -29,7 +39,8 @@ sealed class AudioRow {
         val name: String,
         val durationMs: Long,
         val selected: Boolean,
-        val status: String
+        val status: String,
+        val systemUri: String? = null
     ) : AudioRow()
 }
 
@@ -67,6 +78,7 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
                 display_name TEXT NOT NULL,
                 duration_ms INTEGER NOT NULL DEFAULT 0,
                 mime_type TEXT,
+                system_uri TEXT,
                 selected INTEGER NOT NULL DEFAULT 1,
                 status TEXT NOT NULL,
                 last_seen_at INTEGER NOT NULL,
@@ -80,7 +92,9 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Keep user data. Future schema changes must use additive migrations.
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE tracks ADD COLUMN system_uri TEXT")
+        }
     }
 
     fun addSource(
@@ -266,6 +280,73 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    fun setTrackSystemUri(trackId: Long, systemUri: String?) {
+        writableDatabase.update(
+            "tracks",
+            ContentValues().apply { put("system_uri", systemUri) },
+            "id=?",
+            arrayOf(trackId.toString())
+        )
+    }
+
+    fun setTrackStatus(trackId: Long, status: String) {
+        writableDatabase.update(
+            "tracks",
+            ContentValues().apply { put("status", status) },
+            "id=?",
+            arrayOf(trackId.toString())
+        )
+    }
+
+    fun getTrackById(trackId: Long): SelectedAudioTrack? {
+        readableDatabase.rawQuery(
+            "SELECT id, tab_key, uri, display_name, system_uri, status FROM tracks WHERE id=?",
+            arrayOf(trackId.toString())
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            val tab = if (cursor.getString(1) == AudioTab.NOTIFICATION.databaseKey) {
+                AudioTab.NOTIFICATION
+            } else {
+                AudioTab.RINGTONE
+            }
+            return SelectedAudioTrack(
+                id = cursor.getLong(0),
+                tab = tab,
+                sourceUri = cursor.getString(2),
+                displayName = cursor.getString(3),
+                systemUri = cursor.getString(4),
+                status = cursor.getString(5)
+            )
+        }
+    }
+
+    fun getSelectedTracks(tab: AudioTab): List<SelectedAudioTrack> {
+        val result = mutableListOf<SelectedAudioTrack>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, uri, display_name, system_uri, status
+            FROM tracks
+            WHERE tab_key=? AND selected=1
+            ORDER BY display_name COLLATE NOCASE, id
+            """.trimIndent(),
+            arrayOf(tab.databaseKey)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(
+                    SelectedAudioTrack(
+                        id = cursor.getLong(0),
+                        tab = tab,
+                        sourceUri = cursor.getString(1),
+                        displayName = cursor.getString(2),
+                        systemUri = cursor.getString(3),
+                        status = cursor.getString(4)
+                    )
+                )
+            }
+        }
+        return result
+    }
+
     fun setTrackSelected(trackId: Long, selected: Boolean) {
         writableDatabase.update(
             "tracks",
@@ -311,7 +392,7 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
         val result = mutableListOf<AudioRow.Track>()
         readableDatabase.rawQuery(
             """
-            SELECT id, source_id, display_name, duration_ms, selected, status
+            SELECT id, source_id, display_name, duration_ms, selected, status, system_uri
             FROM tracks WHERE source_id=? ORDER BY display_name COLLATE NOCASE, id
             """.trimIndent(),
             arrayOf(sourceId.toString())
@@ -330,7 +411,8 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
                             STATUS_RECHECK
                         } else {
                             cursor.getString(5)
-                        }
+                        },
+                        systemUri = cursor.getString(6)
                     )
                 )
             }
@@ -365,9 +447,10 @@ class AudioCatalog(context: Context) : SQLiteOpenHelper(
         const val STATUS_MISSING = "MISSING"
         const val STATUS_EMPTY = "EMPTY"
         const val STATUS_RECHECK = "RECHECK"
+        const val STATUS_COPY_FAILED = "COPY_FAILED"
 
         private const val DATABASE_NAME = "random_ringtone_catalog.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
         private const val MAX_SCAN_DEPTH = 32
         private val AUDIO_EXTENSIONS = listOf(
             ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".flac",

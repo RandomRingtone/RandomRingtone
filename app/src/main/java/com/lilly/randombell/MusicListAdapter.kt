@@ -145,6 +145,7 @@ class MusicListAdapter(
         AudioCatalog.STATUS_SCANNING -> "검색 중"
         AudioCatalog.STATUS_NEEDS_PERMISSION -> "권한 복구 필요"
         AudioCatalog.STATUS_RECHECK -> "접근 확인 필요"
+        AudioCatalog.STATUS_COPY_FAILED -> "시스템용 음악 복사 실패"
         AudioCatalog.STATUS_MISSING -> "원본 접근 불가"
         AudioCatalog.STATUS_EMPTY -> "음악 없음"
         else -> status

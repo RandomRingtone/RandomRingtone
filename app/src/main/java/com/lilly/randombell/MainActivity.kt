@@ -1,14 +1,20 @@
 package com.lilly.randombell
 
+import android.Manifest
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.widget.PopupMenu
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -39,6 +45,16 @@ class MainActivity : AppCompatActivity() {
         if (uris.isNotEmpty()) addFiles(uris)
     }
 
+    private val phonePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        Toast.makeText(
+            this,
+            if (granted) R.string.phone_permission_granted else R.string.phone_permission_denied,
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -50,6 +66,12 @@ class MainActivity : AppCompatActivity() {
         val recyclerView = findViewById<RecyclerView>(R.id.musicList)
         musicAdapter = MusicListAdapter { trackId, selected ->
             catalog.setTrackSelected(trackId, selected)
+            if (selected) {
+                ioExecutor.execute {
+                    RandomToneManager.prepareTrack(this, catalog, trackId)
+                    mainHandler.post { refreshList() }
+                }
+            }
         }
         recyclerView.layoutManager = LinearLayoutManager(this)
         recyclerView.adapter = musicAdapter
@@ -90,6 +112,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         refreshList()
+        ioExecutor.execute {
+            RandomToneManager.prepareSelected(this, catalog, AudioTab.RINGTONE)
+            RandomToneManager.prepareSelected(this, catalog, AudioTab.NOTIFICATION)
+            mainHandler.post { refreshList() }
+        }
     }
 
     override fun onResume() {
@@ -131,8 +158,10 @@ class MainActivity : AppCompatActivity() {
 
         catalog.setSourceStatus(sourceId, AudioCatalog.STATUS_SCANNING)
         refreshList()
+        val targetTab = activeTab
         ioExecutor.execute {
             catalog.scanFolder(this, sourceId, uri)
+            RandomToneManager.prepareSelected(this, catalog, targetTab)
             mainHandler.post {
                 refreshList()
                 Toast.makeText(this, R.string.folder_scan_complete, Toast.LENGTH_SHORT).show()
@@ -141,6 +170,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun addFiles(uris: List<Uri>) {
+        val targetTab = activeTab
         val imported = mutableListOf<Pair<Long, Uri>>()
         for (uri in uris) {
             val granted = try {
@@ -178,6 +208,7 @@ class MainActivity : AppCompatActivity() {
             imported.forEach { (sourceId, uri) ->
                 catalog.importSingleFile(this, sourceId, uri)
             }
+            RandomToneManager.prepareSelected(this, catalog, targetTab)
             mainHandler.post { refreshList() }
         }
         refreshList()
@@ -192,15 +223,63 @@ class MainActivity : AppCompatActivity() {
 
     private fun showMainMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
-            menu.add(getString(R.string.menu_permissions))
-            menu.add(getString(R.string.menu_history))
-            menu.add(getString(R.string.menu_settings))
-            setOnMenuItemClickListener {
-                showNotReadyMessage(R.string.feature_pending)
+            menu.add(0, MENU_PERMISSIONS, 0, getString(R.string.menu_permissions))
+            menu.add(0, MENU_HISTORY, 1, getString(R.string.menu_history))
+            menu.add(0, MENU_SETTINGS, 2, getString(R.string.menu_settings))
+            setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    MENU_PERMISSIONS -> showPermissionDialog()
+                    MENU_HISTORY, MENU_SETTINGS -> showNotReadyMessage(R.string.feature_pending)
+                }
                 true
             }
             show()
         }
+    }
+
+    private fun showPermissionDialog() {
+        val phoneGranted = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.READ_PHONE_STATE
+        ) == PackageManager.PERMISSION_GRANTED
+        val canWriteSettings = Settings.System.canWrite(this)
+        val notificationAccess = isNotificationAccessEnabled()
+        val items = arrayOf(
+            getString(if (phoneGranted) R.string.permission_phone_granted else R.string.permission_phone_required),
+            getString(if (canWriteSettings) R.string.permission_settings_granted else R.string.permission_settings_required),
+            getString(if (notificationAccess) R.string.permission_notification_granted else R.string.permission_notification_required)
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.permission_title)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> if (!phoneGranted) {
+                        phonePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+                    }
+                    1 -> if (!canWriteSettings) {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                Uri.parse("package:$packageName")
+                            )
+                        )
+                    }
+                    2 -> if (!notificationAccess) {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun isNotificationAccessEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            "enabled_notification_listeners"
+        ) ?: return false
+        val component = ComponentName(this, NotificationSoundListener::class.java)
+        return enabled.split(':').any { it.equals(component.flattenToString(), ignoreCase = true) }
     }
 
     private fun showAddMenu(anchor: View) {
@@ -231,5 +310,8 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val MENU_ADD_FOLDER = 1001
         const val MENU_ADD_FILES = 1002
+        const val MENU_PERMISSIONS = 1003
+        const val MENU_HISTORY = 1004
+        const val MENU_SETTINGS = 1005
     }
 }
